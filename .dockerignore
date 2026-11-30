@@ -6,3 +6,5 @@
 *.cookies
 bin
 coverage.out
+frontend
+.taste-skill
