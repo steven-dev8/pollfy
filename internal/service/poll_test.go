@@ -82,3 +82,28 @@ func TestScheduleValidation(t *testing.T) {
 		t.Fatal("duplicate at DB precision accepted")
 	}
 }
+
+func TestPollTimezone(t *testing.T) {
+	for _, zone := range []string{"", "America/New_York", "Asia/Tokyo", "UTC", "Local", "Mars/Olympus"} {
+		t.Run(zone, func(t *testing.T) {
+			repo := &captureRepository{}
+			_, err := New(repo).Create(t.Context(), CreateInput{Question: "When?", Type: "text", Timezone: zone, Options: []OptionInput{{Text: ptr("A")}, {Text: ptr("B")}}})
+			if zone == "Local" || zone == "Mars/Olympus" {
+				if !errors.Is(err, domain.ErrInvalid) {
+					t.Fatalf("expected invalid timezone: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected := zone
+			if expected == "" {
+				expected = "America/Sao_Paulo"
+			}
+			if repo.poll.Timezone != expected {
+				t.Fatalf("got %q, want %q", repo.poll.Timezone, expected)
+			}
+		})
+	}
+}

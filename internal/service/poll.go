@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	_ "time/tzdata"
 	"unicode"
 	"unicode/utf8"
 
@@ -36,6 +37,7 @@ type Service struct{ repo Repository }
 func New(repo Repository) *Service { return &Service{repo: repo} }
 
 type CreateInput struct {
+	Timezone      string        `json:"timezone"`
 	Question      string        `json:"question"`
 	Type          string        `json:"type"`
 	Anonymous     *bool         `json:"anonymous"`
@@ -72,6 +74,16 @@ func invalid(message string) error { return fmt.Errorf("%w: %s", domain.ErrInval
 func (s *Service) Create(ctx context.Context, in CreateInput) (Created, error) {
 	p := domain.Poll{ID: RandomID(16), Question: strings.TrimSpace(in.Question), Type: in.Type,
 		Anonymous: true, AllowMultiple: in.AllowMultiple, ExpiresAt: in.ExpiresAt}
+	p.Timezone = in.Timezone
+	if p.Timezone == "" {
+		p.Timezone = "America/Sao_Paulo"
+	}
+	if p.Timezone == "Local" || !strings.Contains(p.Timezone, "/") && p.Timezone != "UTC" {
+		return Created{}, invalid("timezone deve ser um identificador IANA")
+	}
+	if _, err := time.LoadLocation(p.Timezone); err != nil {
+		return Created{}, invalid("timezone inválido")
+	}
 	if in.Anonymous != nil {
 		p.Anonymous = *in.Anonymous
 	}
@@ -211,6 +223,12 @@ func (s *Service) Results(ctx context.Context, id, browser, token string) (domai
 	var out domain.Results
 	err := s.repo.WithPoll(ctx, id, func(tx LockedPoll) error {
 		p := tx.Poll()
+		// An explicit administration credential must be valid even if the browser
+		// has voted or the results are public. The admin UI can then verify access
+		// without confusing voter visibility with administrative authorization.
+		if token != "" && !isAdmin(p, token) {
+			return domain.ErrUnauthorized
+		}
 		if p.Status(tx.Now()) == "open" && !isAdmin(p, token) {
 			previous, err := tx.PreviousVote(ctx, browser)
 			if err != nil {

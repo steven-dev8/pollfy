@@ -21,6 +21,7 @@ type Option struct {
 }
 
 type Poll struct {
+	Timezone      string     `json:"timezone"`
 	ID            string     `json:"id"`
 	Question      string     `json:"question"`
 	Type          string     `json:"type"`

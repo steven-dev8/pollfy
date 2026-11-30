@@ -198,10 +198,11 @@ func TestPostgresVoting(t *testing.T) {
 	t.Run("visibility_and_idempotent_close", func(t *testing.T) {
 		c, p := create(t, s, false, true)
 		browser := service.RandomID(32)
-		for _, token := range []string{"", "wrong"} {
-			if _, err := s.Results(ctx, c.ID, "", token); !errors.Is(err, domain.ErrForbidden) {
-				t.Fatalf("public open: %v", err)
-			}
+		if _, err := s.Results(ctx, c.ID, "", ""); !errors.Is(err, domain.ErrForbidden) {
+			t.Fatalf("public open: %v", err)
+		}
+		if _, err := s.Results(ctx, c.ID, "", "wrong"); !errors.Is(err, domain.ErrUnauthorized) {
+			t.Fatalf("invalid administration credential: %v", err)
 		}
 		if r := results(t, s, c); r.Total != 0 || len(r.Options) != 3 {
 			t.Fatalf("empty: %+v", r)
@@ -215,11 +216,17 @@ func TestPostgresVoting(t *testing.T) {
 		if _, err := s.Results(ctx, c.ID, browser, ""); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := s.Results(ctx, c.ID, browser, "wrong"); !errors.Is(err, domain.ErrUnauthorized) {
+			t.Fatalf("voter cookie must not authorize an invalid admin token: %v", err)
+		}
 		if _, err := s.Results(ctx, c.ID, service.RandomID(32), ""); !errors.Is(err, domain.ErrForbidden) {
 			t.Fatal(err)
 		}
 		if err := s.Close(ctx, c.ID, c.AdminToken); err != nil {
 			t.Fatal(err)
+		}
+		if _, err := s.Results(ctx, c.ID, browser, "wrong"); !errors.Is(err, domain.ErrUnauthorized) {
+			t.Fatalf("public results must not authorize an invalid admin token: %v", err)
 		}
 		first, err := s.Get(ctx, c.ID, browser)
 		if err != nil {
@@ -479,5 +486,39 @@ func TestHTTPPostgresFlow(t *testing.T) {
 	handler.New(s, pool.Ping, false).ServeHTTP(rec, req)
 	if rec.Code != 403 {
 		t.Fatal("cross-origin write accepted")
+	}
+}
+
+func TestTimezonePersistence(t *testing.T) {
+	pool := database(t)
+	svc := service.New(postgres.New(pool))
+	for _, zone := range []string{"", "America/New_York"} {
+		start := time.Date(2030, 11, 29, 23, 0, 0, 0, time.FixedZone("NY", -5*3600))
+		end := start.Add(3 * time.Hour)
+		next := end.Add(time.Hour)
+		created, err := svc.Create(t.Context(), service.CreateInput{Question: "Quando?", Type: "schedule", Timezone: zone, Options: []service.OptionInput{{StartsAt: &start, EndsAt: &end}, {StartsAt: &next}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := svc.Get(t.Context(), created.ID, "browser")
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := zone
+		if expected == "" {
+			expected = "America/Sao_Paulo"
+		}
+		if got.Timezone != expected || !got.Options[0].StartsAt.Equal(start) || !got.Options[0].EndsAt.Equal(end) {
+			t.Fatalf("timezone roundtrip: %+v", got)
+		}
+	}
+	// A legacy writer that omits the new column gets the migration's default.
+	_, err := pool.Exec(t.Context(), `INSERT INTO polls (id,question,type,anonymous,allow_multiple,admin_hash) VALUES ('legacy-timezone','Old poll','text',true,false,$1)`, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var zone string
+	if err = pool.QueryRow(t.Context(), `SELECT timezone FROM polls WHERE id='legacy-timezone'`).Scan(&zone); err != nil || zone != "America/Sao_Paulo" {
+		t.Fatalf("legacy default: %q %v", zone, err)
 	}
 }

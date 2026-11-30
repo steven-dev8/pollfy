@@ -18,8 +18,8 @@ func New(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
 
 func (r *Repository) Create(ctx context.Context, p *domain.Poll) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO polls (id, question, type, anonymous, allow_multiple, expires_at, admin_hash)
-			VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING created_at`, p.ID, p.Question, p.Type, p.Anonymous, p.AllowMultiple, p.ExpiresAt, p.AdminHash).Scan(&p.CreatedAt)
+		err := tx.QueryRow(ctx, `INSERT INTO polls (id, question, type, anonymous, allow_multiple, expires_at, admin_hash, timezone)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING created_at`, p.ID, p.Question, p.Type, p.Anonymous, p.AllowMultiple, p.ExpiresAt, p.AdminHash, p.Timezone).Scan(&p.CreatedAt)
 		if err != nil {
 			return err
 		}
@@ -47,8 +47,8 @@ func (r *Repository) WithPoll(ctx context.Context, id string, fn func(service.Lo
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		l := &locked{tx: tx}
 		p := &l.poll
-		err := tx.QueryRow(ctx, `SELECT id,question,type,anonymous,allow_multiple,expires_at,closed_at,created_at,admin_hash
-			FROM polls WHERE id=$1 FOR UPDATE`, id).Scan(&p.ID, &p.Question, &p.Type, &p.Anonymous, &p.AllowMultiple, &p.ExpiresAt, &p.ClosedAt, &p.CreatedAt, &p.AdminHash)
+		err := tx.QueryRow(ctx, `SELECT id,question,type,anonymous,allow_multiple,expires_at,closed_at,created_at,admin_hash,timezone
+			FROM polls WHERE id=$1 FOR UPDATE`, id).Scan(&p.ID, &p.Question, &p.Type, &p.Anonymous, &p.AllowMultiple, &p.ExpiresAt, &p.ClosedAt, &p.CreatedAt, &p.AdminHash, &p.Timezone)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ErrNotFound
 		}

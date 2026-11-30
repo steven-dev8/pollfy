@@ -39,6 +39,7 @@ func timeValue(v *jsonTime) *time.Time {
 }
 
 type createRequest struct {
+	Timezone      string    `json:"timezone"`
 	Question      string    `json:"question"`
 	Type          string    `json:"type"`
 	Anonymous     *bool     `json:"anonymous"`
@@ -52,7 +53,7 @@ type createRequest struct {
 }
 
 func (r createRequest) input() service.CreateInput {
-	in := service.CreateInput{Question: r.Question, Type: r.Type, Anonymous: r.Anonymous, AllowMultiple: r.AllowMultiple, ExpiresAt: timeValue(r.ExpiresAt)}
+	in := service.CreateInput{Timezone: r.Timezone, Question: r.Question, Type: r.Type, Anonymous: r.Anonymous, AllowMultiple: r.AllowMultiple, ExpiresAt: timeValue(r.ExpiresAt)}
 	for _, o := range r.Options {
 		in.Options = append(in.Options, service.OptionInput{Text: o.Text, StartsAt: timeValue(o.StartsAt), EndsAt: timeValue(o.EndsAt)})
 	}
