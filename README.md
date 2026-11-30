@@ -157,7 +157,7 @@ Limits use fixed windows in each API process. IPv6 addresses in the same `/64` s
 - Administration tokens are random; only their SHA-256 hashes are stored.
 - JSON bodies are limited to 64 KiB. Unknown fields and invalid timestamps are rejected.
 - SQL uses parameters. Database constraints prevent votes for another poll's option.
-- Cross-origin browser POST requests are rejected. CORS is disabled.
+- Cross-origin browser requests are rejected unless their exact origin is explicitly allowed through CORS_ALLOWED_ORIGINS. CORS is disabled by default.
 - API responses are not cached. Production Nginx applies CSP, framing restrictions and a no-referrer policy.
 
 Browser cookies identify voters, not people. Clearing cookies or switching browsers permits another identity. Rate limits reduce abuse but do not provide bot detection or protection against a distributed attack. Named responses become public when the poll closes or expires.
@@ -218,3 +218,123 @@ Errors return `{ "error": { "code": "…", "message": "…" } }`. Common statuse
 ## Author
 
 Created by [steven-dev](https://github.com/steven-dev8). [LinkedIn](https://www.linkedin.com/in/carlos-costa-952763328).
+
+---
+
+## Production: Azure VM + Cloudflare Pages
+
+Production uses **only PostgreSQL 18, the Go API and Caddy** on the VM. The Vue application is built separately on Cloudflare Pages. Use `compose.prod.yml` as a standalone file, not as an override of `compose.yaml`; development remains unchanged.
+
+### Prepare the VM
+
+Use Ubuntu Server 24.04 LTS with Docker Engine and the Compose v2 plugin. Verify the 2 GB swap is enabled with `swapon --show`. Keep SSH restricted to your administration IP in Azure's network security group. Allow inbound **TCP 80 and 443** for Caddy; do not open 5432 or 8080. Docker-published ports also require appropriate Azure NSG rules; do not rely on UFW alone.
+
+Point the API hostname's DNS A record to the VM's public address. Publish an AAAA record only if IPv6 reaches the VM. Initially use DNS-only mode if the DNS zone is managed by Cloudflare. Allow outbound DNS and HTTPS for ACME certificate issuance and renewal. Caddy obtains certificates automatically and redirects HTTP to HTTPS. No certificate files or private keys need to be supplied manually.
+
+```bash
+cp .env.prod.example .env.prod
+chmod 600 .env.prod
+openssl rand -hex 32
+# Edit .env.prod before continuing.
+```
+
+| Variable | Production value |
+| --- | --- |
+| `API_DOMAIN` | Public API hostname, without scheme, port or path |
+| `ACME_EMAIL` | Certificate renewal contact email |
+| `CORS_ALLOWED_ORIGINS` | Exact HTTPS frontend origin(s), comma-separated; no trailing slash or wildcard |
+| `POSTGRES_DB`, `POSTGRES_USER` | Database and database owner, default `pollfy` |
+| `POSTGRES_PASSWORD` | Strong generated password, never the development default |
+| `DATABASE_URL` | `postgres://<user>:<URL-encoded-password>@db:5432/<database>?sslmode=disable` |
+| `PROXY_SUBNET` | An unused private IPv4 CIDR for Docker; check existing Docker/VNet/VPN ranges before selecting it |
+| `COOKIE_SAME_SITE` | `lax` by default; `none` only for cross-site HTTPS deployments |
+| `API_IMAGE` | Local or registry image tag, default `pollfy-api:production` |
+
+Use the same database, user and password in `DATABASE_URL` and the PostgreSQL variables. A hex-generated password needs no URL encoding. Database credentials initialize an empty volume only; changing the environment file does not rotate an existing database password.
+
+Only Caddy publishes ports. The API and PostgreSQL have no host ports and use internal Docker networks. Caddy and the API are the only services on the isolated proxy subnet; that subnet is the API's explicit proxy trust boundary. Keep other containers off it. Docker assigns service addresses dynamically. Caddy overwrites incoming forwarded IP headers and retains the public Host header. No deployment hostname or VM address is hardcoded.
+
+Define this shell helper for the commands below:
+
+```bash
+dc() { docker compose --env-file .env.prod -f compose.prod.yml "$@"; }
+dc config --quiet
+dc build api
+dc up -d --wait --wait-timeout 180
+dc ps
+dc logs --tail=100 api caddy
+```
+
+After DNS propagation, verify `http://<API_DOMAIN>/healthz` redirects to HTTPS and `https://<API_DOMAIN>/healthz` returns `200`. Never use `curl -k` to verify a production certificate. Certificate issuance cannot complete without the real hostname, reachable DNS and open ports 80/443.
+
+The API applies migrations before listening. PostgreSQL health checks readiness, the API checks database connectivity and Caddy checks its local admin endpoint; Caddy additionally probes API readiness before proxying. `unless-stopped` restarts exited containers, but Docker does not automatically restart a process merely because its health status becomes unhealthy. Monitor `dc ps` and resource usage.
+
+### Memory Budget
+
+| Service | RAM limit | RAM + swap limit | Settings |
+| --- | --- | --- | --- |
+| PostgreSQL | 384 MiB | 768 MiB | 64 MiB shared buffers, 2 MiB work memory, 20 connections, one autovacuum worker |
+| API | 128 MiB | 256 MiB | 80 MiB Go memory target, four pooled database connections, two Go CPU workers |
+| Caddy | 96 MiB | 192 MiB | 64 MiB Go memory target, two Go CPU workers |
+
+The 608 MiB total container RAM ceiling leaves space for Ubuntu and Docker within 1 GB. Go targets are soft GC targets, not total process guarantees. PostgreSQL work memory applies per operation. Swap is a safety margin, not extra throughput. These are initial limits for light workloads, not a capacity guarantee; check `docker stats`, free disk space and OOM events after deployment. Logs rotate at 5 MiB with three files per service.
+
+The Go build uses two CPU workers and serial package compilation. On a busy 1 GB VM, build the same runtime image on another machine/CI for the VM's architecture, push/load it, set `API_IMAGE`, then run `dc up -d --no-build --wait`. Avoid frontend builds on the VM.
+
+### Cloudflare Pages
+
+Set the Pages root directory to `frontend`, build command to `npm ci && npm run build`, output directory to `dist`, and Node.js to version 24. Set the public build-time variable `VITE_API_ORIGIN=https://<API_DOMAIN>` without `/api`. Rebuild Pages after changing it. The supplied `_redirects` keeps Vue routes working on direct navigation.
+
+Set `CORS_ALLOWED_ORIGINS` to the exact deployed frontend origin. The API allows credentialed GET/POST and OPTIONS preflight with `Content-Type` and `Authorization`. It never reflects arbitrary origins or enables `*`. Recreate the API after changing its environment. Do not allow arbitrary preview deployment origins on the production API.
+
+**Recommended:** use HTTPS custom subdomains of the same registrable domain for Pages and the API, with `COOKIE_SAME_SITE=lax`. These are different origins but the same site. The client sends cookies with `credentials: include`.
+
+Using a `pages.dev` frontend and an unrelated API domain requires `COOKIE_SAME_SITE=none`; Secure and HttpOnly remain enabled. Browser third-party-cookie restrictions can still prevent voting or remembering votes. CORS cannot bypass that restriction: use same-site custom domains to preserve browser-based voting reliably. [Browser cookie restrictions](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#third-party_cookies).
+
+### Update
+
+Back up the database before updating. Keep the previous application image/commit and a matching database dump for rollback. Do not assume an older binary supports a newer database schema.
+
+```bash
+# Run the backup procedure below first.
+git pull --ff-only
+dc build api
+dc up -d --wait --wait-timeout 180
+dc ps
+```
+
+Review image versions before `dc pull db caddy`, then recreate those services in a maintenance window. PostgreSQL **major** upgrades require a dedicated migration; never mount the PostgreSQL 18 volume directly into another major version. Updating only Caddy configuration can use `dc exec caddy caddy reload --config /etc/caddy/Caddyfile`; changed environment variables require container recreation.
+
+### Backup
+
+Run from the repository root with the `dc` helper defined. The custom-format dump is transactionally consistent and can be taken while the API is running.
+
+```bash
+umask 077
+mkdir -p backups
+backup_file="backups/pollfy-$(date -u +%Y%m%dT%H%M%SZ).dump"
+dc exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner --no-privileges' > "$backup_file"
+test -s "$backup_file"
+dc exec -T db pg_restore --list < "$backup_file" > /dev/null
+```
+
+Only retain the file if the dump command succeeds. Verify restores periodically into a separate database. Keep encrypted copies outside the VM and apply a retention policy; `pg_restore --list` checks the archive index, not a full restore. Protect `.env.prod` separately. Dumps contain poll data and voter names where enabled.
+
+PostgreSQL data persists at `/var/lib/postgresql` in `postgres_data`, matching PostgreSQL 18's image layout. Caddy persists certificate material in `caddy_data` and configuration in `caddy_config`. Keep these volumes across redeployments; protect certificate private keys when backing up volumes. Do not copy a running PostgreSQL data directory as a substitute for a database backup.
+
+### Restore
+
+**This replaces the configured database.** Select and verify the dump first. Stop the API and proxy to prevent writes during restoration. The commands assume the dedicated application database, not the PostgreSQL maintenance databases.
+
+```bash
+backup_file="backups/REPLACE_WITH_BACKUP.dump"
+dc stop caddy api
+dc up -d --wait db
+dc exec -T db sh -c 'dropdb --if-exists -U "$POSTGRES_USER" -- "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" -- "$POSTGRES_DB"'
+dc exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-privileges --single-transaction --exit-on-error' < "$backup_file"
+# Only after a successful restore, using an application image compatible with the dump:
+dc up -d --no-build --wait --wait-timeout 180 api caddy
+dc ps
+```
+
+If a command fails, leave the API stopped and resolve the failure before continuing. Starting the API applies any migrations newer than the restored dump. Verify an existing poll and its results after restoration. `dc down` preserves all volumes; **do not use `dc down -v`** on production data.

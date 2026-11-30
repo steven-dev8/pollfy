@@ -49,6 +49,8 @@ export class APIError extends Error {
     super(message);
   }
 }
+const apiOrigin = (import.meta.env.VITE_API_ORIGIN || "").replace(/\/$/, "");
+
 async function request<T>(
   path: string,
   method = "GET",
@@ -58,9 +60,9 @@ async function request<T>(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(`/api/polls${path}`, {
+    const response = await fetch(`${apiOrigin}/api/polls${path}`, {
       method,
-      credentials: "same-origin",
+      credentials: "include",
       signal: controller.signal,
       headers: {
         ...(body ? { "Content-Type": "application/json" } : {}),

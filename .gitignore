@@ -1,5 +1,23 @@
+# Local environment and credentials
 .env
+.env.*
+!.env.example
+!.env.prod.example
+.envrc
+.aws/
+.ssh/
+.pgpass
+.pg_service.conf
+secrets/
 *.cookies
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# Build and test output
 /bin/
 coverage.out
 frontend/node_modules/
@@ -7,3 +25,14 @@ frontend/dist/
 frontend/test-results/
 frontend/playwright-report/
 .taste-skill/
+
+# Local runtime data and database backups (keep SQL migrations tracked)
+*.log
+backups/
+*.dump
+*.backup
+*.sql.gz
+*.sql.bz2
+/postgres_data/
+/caddy_data/
+/caddy_config/

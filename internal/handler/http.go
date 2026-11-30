@@ -10,7 +10,6 @@ import (
 	"mime"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"strings"
 	"time"
 
@@ -25,6 +24,7 @@ type Handler struct {
 	ping       func(context.Context) error
 	secure     bool
 	cookieName string
+	sameSite   http.SameSite
 }
 
 func New(s *service.Service, ping func(context.Context) error, secure bool) http.Handler {
@@ -32,7 +32,11 @@ func New(s *service.Service, ping func(context.Context) error, secure bool) http
 }
 
 func NewWithProxies(s *service.Service, ping func(context.Context) error, secure bool, proxies []netip.Prefix) http.Handler {
-	h := &Handler{service: s, ping: ping, secure: secure, cookieName: "pollfy_browser"}
+	return NewConfigured(s, ping, secure, proxies, nil, http.SameSiteLaxMode)
+}
+
+func NewConfigured(s *service.Service, ping func(context.Context) error, secure bool, proxies []netip.Prefix, origins []string, sameSite http.SameSite) http.Handler {
+	h := &Handler{service: s, ping: ping, secure: secure, cookieName: "pollfy_browser", sameSite: sameSite}
 	if secure {
 		h.cookieName = "__Host-pollfy_browser"
 	}
@@ -47,24 +51,10 @@ func NewWithProxies(s *service.Service, ping func(context.Context) error, secure
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 			defer cancel()
-			// Cookies identify voters: reject browser requests from other origins.
-			if r.Method == http.MethodPost {
-				origin := r.Header.Get("Origin")
-				if origin != "" {
-					u, err := url.Parse(origin)
-					if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (secure && u.Scheme != "https") || !strings.EqualFold(u.Host, r.Host) {
-						writeError(w, http.StatusForbidden, "cross_origin", "origem não permitida")
-						return
-					}
-				}
-				if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-					writeError(w, 403, "cross_origin", "origem não permitida")
-					return
-				}
-			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	})
+	r.Use(cors(origins, secure))
 	r.Use(newIPLimiter(proxies).middleware)
 	r.Get("/healthz", h.health)
 	r.Post("/api/polls", h.create)
@@ -189,7 +179,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	}
 	if fresh {
 		http.SetCookie(w, &http.Cookie{Name: h.cookieName, Value: browser, Path: "/", HttpOnly: true, Secure: h.secure,
-			SameSite: http.SameSiteLaxMode, MaxAge: 365 * 24 * 60 * 60, Expires: time.Now().Add(365 * 24 * time.Hour)})
+			SameSite: h.sameSite, MaxAge: 365 * 24 * 60 * 60, Expires: time.Now().Add(365 * 24 * time.Hour)})
 	}
 	writeJSON(w, 200, out)
 }
