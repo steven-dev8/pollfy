@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -27,6 +28,10 @@ type Handler struct {
 }
 
 func New(s *service.Service, ping func(context.Context) error, secure bool) http.Handler {
+	return NewWithProxies(s, ping, secure, nil)
+}
+
+func NewWithProxies(s *service.Service, ping func(context.Context) error, secure bool, proxies []netip.Prefix) http.Handler {
 	h := &Handler{service: s, ping: ping, secure: secure, cookieName: "pollfy_browser"}
 	if secure {
 		h.cookieName = "__Host-pollfy_browser"
@@ -37,6 +42,9 @@ func New(s *service.Service, ping func(context.Context) error, secure bool) http
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("X-Frame-Options", "DENY")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 			defer cancel()
 			// Cookies identify voters: reject browser requests from other origins.
@@ -44,7 +52,7 @@ func New(s *service.Service, ping func(context.Context) error, secure bool) http
 				origin := r.Header.Get("Origin")
 				if origin != "" {
 					u, err := url.Parse(origin)
-					if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.EqualFold(u.Host, r.Host) {
+					if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (secure && u.Scheme != "https") || !strings.EqualFold(u.Host, r.Host) {
 						writeError(w, http.StatusForbidden, "cross_origin", "origem não permitida")
 						return
 					}
@@ -57,6 +65,7 @@ func New(s *service.Service, ping func(context.Context) error, secure bool) http
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	})
+	r.Use(newIPLimiter(proxies).middleware)
 	r.Get("/healthz", h.health)
 	r.Post("/api/polls", h.create)
 	r.Get("/api/polls/{id}", h.get)

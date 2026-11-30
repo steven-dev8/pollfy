@@ -41,6 +41,10 @@ func run() error {
 	if env != "development" && env != "production" {
 		return errors.New("APP_ENV deve ser development ou production")
 	}
+	proxies, err := handler.ParseTrustedProxies(os.Getenv("TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		return fmt.Errorf("TRUSTED_PROXY_CIDRS: %w", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	startup, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -57,7 +61,7 @@ func run() error {
 	if err := pool.Ping(startup); err != nil {
 		return err
 	}
-	server := &http.Server{Addr: addr, Handler: handler.New(service.New(postgres.New(pool)), pool.Ping, env == "production"),
+	server := &http.Server{Addr: addr, Handler: handler.NewWithProxies(service.New(postgres.New(pool)), pool.Ping, env == "production", proxies),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	errorsCh := make(chan error, 1)
 	go func() { slog.Info("API ready", "addr", addr, "environment", env); errorsCh <- server.ListenAndServe() }()
