@@ -1,0 +1,194 @@
+/* Motion adapted from transitions.dev Community, supplied by the project owner.
+   Snapshot Toolbar clE2LSYT73E and Menu with nested items cpue1TSUPYk. */
+:root {
+  --tabs-dur: 250ms;
+  --tabs-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dropdown-open-dur: 250ms;
+  --dropdown-close-dur: 150ms;
+  --dropdown-pre-scale: 0.97;
+  --dropdown-closing-scale: 0.99;
+  --dropdown-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --text-morph-dur: 180ms;
+  --text-morph-resize-dur: 240ms;
+  --text-morph-blur: 2px;
+  --text-morph-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --text-morph-stagger: 35ms;
+  --text-morph-rise: 3px;
+  --text-morph-shrink-lag: 60ms;
+  --icon-swap-dur: 250ms;
+  --icon-swap-blur: 2px;
+  --icon-swap-start-scale: 0.25;
+  --icon-swap-ease: ease-in-out;
+  --press-scale: 0.99;
+  --press-dur: 150ms;
+  --hover-dur: 150ms;
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+button,
+.button {
+  transition:
+    transform var(--press-dur) var(--ease-smooth-out),
+    background-color var(--hover-dur) var(--ease-smooth-out),
+    color var(--hover-dur) var(--ease-smooth-out);
+}
+button:active:not(:disabled),
+.button:active,
+.is-pressed {
+  transform: scale(var(--press-scale));
+}
+.sliding-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--tab-count), minmax(0, 1fr));
+  padding: 4px;
+  background: var(--surface-alt);
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  isolation: isolate;
+}
+.sliding-tabs button {
+  z-index: 1;
+  border: 0;
+  background: transparent;
+  min-height: 44px;
+  border-radius: 4px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted);
+  transition:
+    color var(--tabs-dur) var(--tabs-ease),
+    transform var(--press-dur) var(--ease-smooth-out);
+}
+.sliding-tabs button[aria-pressed="true"] {
+  color: var(--ink);
+}
+.tabs-pill {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: 4px;
+  width: calc((100% - 8px) / var(--tab-count));
+  transform: translateX(calc(var(--tab-index) * 100%));
+  background: var(--surface);
+  border-radius: 4px;
+  box-shadow: 0 1px 4px #00000010;
+  pointer-events: none;
+  transition:
+    transform var(--tabs-dur) var(--tabs-ease),
+    width var(--tabs-dur) var(--tabs-ease);
+}
+.dropdown-enter-active {
+  transition:
+    transform var(--dropdown-open-dur) var(--dropdown-ease),
+    opacity var(--dropdown-open-dur) var(--dropdown-ease);
+}
+.dropdown-leave-active {
+  transition:
+    transform var(--dropdown-close-dur) var(--dropdown-ease),
+    opacity var(--dropdown-close-dur) var(--dropdown-ease);
+  pointer-events: none;
+}
+.dropdown-enter-from {
+  opacity: 0;
+  transform: scale(var(--dropdown-pre-scale));
+}
+.dropdown-leave-to {
+  opacity: 0;
+  transform: scale(var(--dropdown-closing-scale));
+}
+.t-morph {
+  white-space: nowrap;
+}
+.t-morph-swap {
+  display: inline-grid;
+  vertical-align: bottom;
+  justify-items: start;
+  overflow-x: clip;
+  overflow-y: visible;
+  transition: width var(--text-morph-resize-dur) var(--text-morph-ease)
+    var(--text-morph-shrink-delay, 0ms);
+}
+.t-morph-swap > span {
+  grid-area: 1/1;
+  white-space: pre;
+}
+.t-morph-ch {
+  display: inline-block;
+  white-space: pre;
+  transition:
+    opacity var(--text-morph-dur) var(--text-morph-ease)
+      calc(var(--i, 0) * var(--text-morph-stagger)),
+    filter var(--text-morph-dur) var(--text-morph-ease)
+      calc(var(--i, 0) * var(--text-morph-stagger)),
+    transform var(--text-morph-dur) var(--text-morph-ease)
+      calc(var(--i, 0) * var(--text-morph-stagger));
+}
+.t-morph-new .t-morph-ch {
+  opacity: 0;
+  filter: blur(var(--text-morph-blur));
+  transform: translateY(var(--text-morph-rise));
+}
+.t-morph-swap.is-morphing .t-morph-old .t-morph-ch {
+  opacity: 0;
+  filter: blur(var(--text-morph-blur));
+  transform: translateY(calc(var(--text-morph-rise) * -1));
+}
+.t-morph-swap.is-morphing .t-morph-new .t-morph-ch {
+  opacity: 1;
+  filter: blur(0);
+  transform: none;
+}
+.t-icon-swap {
+  display: inline-grid;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.t-icon-swap .t-icon {
+  grid-area: 1/1;
+  display: grid;
+  place-items: center;
+  transition:
+    opacity var(--icon-swap-dur) var(--icon-swap-ease),
+    filter var(--icon-swap-dur) var(--icon-swap-ease),
+    transform var(--icon-swap-dur) var(--icon-swap-ease);
+}
+.t-icon-swap[data-state="a"] .t-icon[data-icon="a"],
+.t-icon-swap[data-state="b"] .t-icon[data-icon="b"] {
+  opacity: 1;
+  filter: blur(0);
+  transform: scale(1);
+}
+.t-icon-swap[data-state="a"] .t-icon[data-icon="b"],
+.t-icon-swap[data-state="b"] .t-icon[data-icon="a"] {
+  opacity: 0;
+  filter: blur(var(--icon-swap-blur));
+  transform: scale(var(--icon-swap-start-scale));
+}
+.morph-button:disabled.is-success {
+  opacity: 1;
+}
+.morph-button {
+  --press-scale: 0.97;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  button:active,
+  .button:active,
+  .is-pressed {
+    transform: none !important;
+  }
+  .t-morph-ch {
+    filter: none !important;
+  }
+  .page-enter {
+    opacity: 1;
+    transform: none;
+  }
+}

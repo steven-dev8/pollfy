@@ -1,0 +1,18 @@
+{
+	email {$ACME_EMAIL}
+}
+
+https://{$API_DOMAIN} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-X-Powered-By
+		-Server
+	}
+	reverse_proxy api:8080 {
+		health_uri /healthz
+		health_interval 30s
+		health_timeout 3s
+		# Do not accept client-supplied forwarding chains.
+		header_up X-Forwarded-For {remote_host}
+	}
+}
