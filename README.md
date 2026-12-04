@@ -197,6 +197,18 @@ curl -fsS -b voter.cookies "$BASE/api/polls/$ID/results"
 curl -i -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/polls/$ID/close"
 ```
 
+### Multiple Choices
+
+Set `allow_multiple_choices: true` when creating a text or schedule poll to allow selecting more than one option in a single vote. The default is `false`, including existing polls. This is independent of `allow_multiple`, which allows repeated submissions from the same browser.
+
+Send a vote with `{"option_ids":["option-id-1","option-id-2"]}`. At least one unique option from the poll is required. Existing clients can continue sending `{"option_id":"option-id"}`; do not send both fields. Vote responses and editable previous votes include `option_ids`; `option_id` is included only for a single selection.
+
+Editing replaces the entire selection atomically. Results `total` counts submissions, while each option counts submissions that selected it, so option percentages may sum to more than 100%.
+
+Migration `00003` preserves existing votes. Stop the old API before applying it because vote storage changes. Downgrading is rejected while multi-selection votes exist to prevent data loss.
+
+The creation form exposes this setting. Public voting uses checkboxes for multiple choices and radio buttons for single-choice polls. Editable votes restore all selections when the page is reloaded.
+
 ### Scheduling Poll
 
 ```bash
