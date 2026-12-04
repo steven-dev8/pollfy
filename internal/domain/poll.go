@@ -21,17 +21,18 @@ type Option struct {
 }
 
 type Poll struct {
-	Timezone      string     `json:"timezone"`
-	ID            string     `json:"id"`
-	Question      string     `json:"question"`
-	Type          string     `json:"type"`
-	Anonymous     bool       `json:"anonymous"`
-	AllowMultiple bool       `json:"allow_multiple"`
-	ExpiresAt     *time.Time `json:"expires_at"`
-	ClosedAt      *time.Time `json:"closed_at"`
-	CreatedAt     time.Time  `json:"created_at"`
-	Options       []Option   `json:"options"`
-	AdminHash     []byte     `json:"-"`
+	Timezone             string     `json:"timezone"`
+	ID                   string     `json:"id"`
+	Question             string     `json:"question"`
+	Type                 string     `json:"type"`
+	Anonymous            bool       `json:"anonymous"`
+	AllowMultiple        bool       `json:"allow_multiple"`
+	AllowMultipleChoices bool       `json:"allow_multiple_choices"`
+	ExpiresAt            *time.Time `json:"expires_at"`
+	ClosedAt             *time.Time `json:"closed_at"`
+	CreatedAt            time.Time  `json:"created_at"`
+	Options              []Option   `json:"options"`
+	AdminHash            []byte     `json:"-"`
 }
 
 func (p Poll) Status(now time.Time) string {
@@ -45,9 +46,10 @@ func (p Poll) Status(now time.Time) string {
 }
 
 type Vote struct {
-	ID       int64   `json:"id"`
-	OptionID string  `json:"option_id"`
-	Name     *string `json:"name,omitempty"`
+	ID        int64    `json:"id"`
+	OptionID  string   `json:"option_id,omitempty"`
+	OptionIDs []string `json:"option_ids"`
+	Name      *string  `json:"name,omitempty"`
 }
 
 type PollView struct {

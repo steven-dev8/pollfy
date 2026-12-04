@@ -189,7 +189,7 @@ func TestPostgresVoting(t *testing.T) {
 		if _, err := s.Vote(ctx, c.ID, service.RandomID(32), service.VoteInput{OptionID: other.Options[0].ID}); !errors.Is(err, domain.ErrInvalid) {
 			t.Fatalf("service: %v", err)
 		}
-		_, err := pool.Exec(ctx, `INSERT INTO votes(poll_id,option_id,browser_id,allow_multiple,anonymous) VALUES($1,$2,$3,false,true)`, c.ID, other.Options[0].ID, service.RandomID(32))
+		_, err := pool.Exec(ctx, `WITH v AS (INSERT INTO votes(poll_id,browser_id,allow_multiple,anonymous) VALUES($1,$3,false,true) RETURNING id) INSERT INTO vote_options(vote_id,poll_id,option_id) SELECT id,$1,$2 FROM v`, c.ID, other.Options[0].ID, service.RandomID(32))
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
 			t.Fatalf("expected foreign key failure: %v", err)
@@ -324,7 +324,7 @@ func TestPostgresVoting(t *testing.T) {
 		repo := postgres.New(pool)
 		done := make(chan error, 1)
 		err := repo.WithPoll(ctx, c.ID, func(tx service.LockedPoll) error {
-			if _, err := tx.SaveVote(ctx, service.RandomID(32), p.Options[0].ID, nil); err != nil {
+			if _, err := tx.SaveVote(ctx, service.RandomID(32), []string{p.Options[0].ID}, nil); err != nil {
 				return err
 			}
 			go func() { done <- s.Close(ctx, c.ID, c.AdminToken) }()
@@ -520,5 +520,161 @@ func TestTimezonePersistence(t *testing.T) {
 	var zone string
 	if err = pool.QueryRow(t.Context(), `SELECT timezone FROM polls WHERE id='legacy-timezone'`).Scan(&zone); err != nil || zone != "America/Sao_Paulo" {
 		t.Fatalf("legacy default: %q %v", zone, err)
+	}
+}
+
+func TestMultipleChoices(t *testing.T) {
+	pool := database(t)
+	s := service.New(postgres.New(pool))
+	ctx := t.Context()
+	for _, repeated := range []bool{false, true} {
+		for _, anonymous := range []bool{false, true} {
+			c, err := s.Create(ctx, service.CreateInput{Question: "Choose", Type: "text", Anonymous: &anonymous, AllowMultiple: repeated, AllowMultipleChoices: true, Options: []service.OptionInput{{Text: pointer("A")}, {Text: pointer("B")}, {Text: pointer("C")}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			browser := service.RandomID(32)
+			p, err := s.Get(ctx, c.ID, browser)
+			if err != nil || !p.AllowMultipleChoices {
+				t.Fatalf("flag: %+v %v", p, err)
+			}
+			if _, err = s.Results(ctx, c.ID, browser, ""); !errors.Is(err, domain.ErrForbidden) {
+				t.Fatal(err)
+			}
+			first, err := s.Vote(ctx, c.ID, browser, service.VoteInput{OptionIDs: []string{p.Options[1].ID, p.Options[0].ID}, Name: pointer(" Ana ")})
+			if err != nil || len(first.OptionIDs) != 2 || first.OptionIDs[0] != p.Options[0].ID {
+				t.Fatalf("vote: %+v %v", first, err)
+			}
+			r, err := s.Results(ctx, c.ID, browser, "")
+			if err != nil || r.Total != 1 || r.Options[0].Count != 1 || r.Options[1].Count != 1 || r.Options[2].Count != 0 {
+				t.Fatalf("results: %+v %v", r, err)
+			}
+			if anonymous && r.Options[0].Names != nil {
+				t.Fatal("anonymous names")
+			}
+			if !anonymous && (*r.Options[1].Names)[0] != "Ana" {
+				t.Fatal("identified names")
+			}
+			view, err := s.Get(ctx, c.ID, browser)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !repeated && (view.PreviousVote == nil || len(view.PreviousVote.OptionIDs) != 2) {
+				t.Fatal("previous selections missing")
+			}
+			second, err := s.Vote(ctx, c.ID, browser, service.VoteInput{OptionID: p.Options[2].ID, Name: pointer("Ana")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r = results(t, s, c)
+			if repeated {
+				if r.Total != 2 || second.ID == first.ID || r.Options[0].Count != 1 {
+					t.Fatal(r)
+				}
+			} else if r.Total != 1 || second.ID != first.ID || r.Options[0].Count != 0 || r.Options[2].Count != 1 {
+				t.Fatal(r)
+			}
+			_, other := create(t, s, false, true)
+			for _, ids := range [][]string{nil, {}, {p.Options[0].ID, p.Options[0].ID}, {p.Options[0].ID, other.Options[0].ID}} {
+				if _, err = s.Vote(ctx, c.ID, browser, service.VoteInput{OptionIDs: ids, Name: pointer("Ana")}); !errors.Is(err, domain.ErrInvalid) {
+					t.Fatalf("invalid options: %v", err)
+				}
+			}
+			before := results(t, s, c)
+			if before.Total != r.Total {
+				t.Fatal("invalid vote altered total")
+			}
+			// Database also rejects options from another poll, with no partial update.
+			_, err = pool.Exec(ctx, `INSERT INTO vote_options(vote_id,poll_id,option_id) VALUES($1,$2,$3)`, second.ID, c.ID, other.Options[0].ID)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+				t.Fatalf("FK: %v", err)
+			}
+			if err = s.Close(ctx, c.ID, c.AdminToken); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.Vote(ctx, c.ID, browser, service.VoteInput{OptionIDs: []string{p.Options[0].ID, p.Options[1].ID}, Name: pointer("Ana")}); !errors.Is(err, domain.ErrClosed) {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Concurrent edits must replace a complete ballot, never accumulate selections.
+	c, p := create(t, s, false, true)
+	if _, err := pool.Exec(ctx, `UPDATE polls SET allow_multiple_choices=true WHERE id=$1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	browser := service.RandomID(32)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := s.Vote(ctx, c.ID, browser, service.VoteInput{OptionIDs: []string{p.Options[i%2].ID, p.Options[2].ID}})
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	r := results(t, s, c)
+	if r.Total != 1 || r.Options[0].Count+r.Options[1].Count != 1 || r.Options[2].Count != 1 {
+		t.Fatal(r)
+	}
+}
+
+func TestMultipleChoicesMigrationPreservesVotes(t *testing.T) {
+	pool := database(t)
+	ctx := t.Context()
+	migration, err := os.ReadFile("../../../migrations/00003_multiple_choices.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(string(migration), "-- +goose Down")
+	// Start with the pre-migration schema and a real legacy vote.
+	if _, err = pool.Exec(ctx, parts[1]); err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `INSERT INTO polls(id,question,type,admin_hash) VALUES('legacy','Old poll','text',decode(repeat('00',32),'hex'));
+ INSERT INTO poll_options(id,poll_id,type,position,text) VALUES('old-a','legacy','text',0,'A'),('old-b','legacy','text',1,'B');
+ INSERT INTO votes(poll_id,option_id,browser_id,allow_multiple,anonymous) VALUES('legacy','old-a',repeat('x',43),false,true);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, parts[0]); err != nil {
+		t.Fatal(err)
+	}
+	s := service.New(postgres.New(pool))
+	p, err := s.Get(ctx, "legacy", strings.Repeat("x", 43))
+	if err != nil || p.AllowMultipleChoices || p.PreviousVote == nil || len(p.PreviousVote.OptionIDs) != 1 || p.PreviousVote.OptionIDs[0] != "old-a" {
+		t.Fatalf("legacy: %+v %v", p, err)
+	}
+	r, err := s.Results(ctx, "legacy", strings.Repeat("x", 43), "")
+	if err != nil || r.Total != 1 || r.Options[0].Count != 1 {
+		t.Fatalf("legacy results: %+v %v", r, err)
+	}
+}
+
+func TestHTTPMultipleChoices(t *testing.T) {
+	pool := database(t)
+	server := httptest.NewServer(handler.New(service.New(postgres.New(pool)), pool.Ping, false))
+	defer server.Close()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	var c service.Created
+	request(t, client, "POST", server.URL+"/api/polls", `{"question":"Choose","type":"text","allow_multiple_choices":true,"options":[{"text":"A"},{"text":"B"}]}`, "", 201, &c)
+	base := server.URL + "/api/polls/" + c.ID
+	var p domain.PollView
+	request(t, client, "GET", base, "", "", 200, &p)
+	if !p.AllowMultipleChoices {
+		t.Fatal("flag lost")
+	}
+	var v domain.Vote
+	request(t, client, "POST", base+"/votes", fmt.Sprintf(`{"option_ids":[%q,%q]}`, p.Options[0].ID, p.Options[1].ID), "", 200, &v)
+	if len(v.OptionIDs) != 2 || v.OptionID != "" {
+		t.Fatal(v)
+	}
+	request(t, client, "GET", base, "", "", 200, &p)
+	if p.PreviousVote == nil || len(p.PreviousVote.OptionIDs) != 2 {
+		t.Fatal(p)
 	}
 }

@@ -22,7 +22,7 @@ type LockedPoll interface {
 	Poll() domain.Poll
 	Now() time.Time
 	PreviousVote(context.Context, string) (*domain.Vote, error)
-	SaveVote(context.Context, string, string, *string) (domain.Vote, error)
+	SaveVote(context.Context, string, []string, *string) (domain.Vote, error)
 	Results(context.Context) (domain.Results, error)
 	Close(context.Context) error
 }
@@ -37,13 +37,14 @@ type Service struct{ repo Repository }
 func New(repo Repository) *Service { return &Service{repo: repo} }
 
 type CreateInput struct {
-	Timezone      string        `json:"timezone"`
-	Question      string        `json:"question"`
-	Type          string        `json:"type"`
-	Anonymous     *bool         `json:"anonymous"`
-	AllowMultiple bool          `json:"allow_multiple"`
-	ExpiresAt     *time.Time    `json:"expires_at"`
-	Options       []OptionInput `json:"options"`
+	Timezone             string        `json:"timezone"`
+	Question             string        `json:"question"`
+	Type                 string        `json:"type"`
+	Anonymous            *bool         `json:"anonymous"`
+	AllowMultiple        bool          `json:"allow_multiple"`
+	AllowMultipleChoices bool          `json:"allow_multiple_choices"`
+	ExpiresAt            *time.Time    `json:"expires_at"`
+	Options              []OptionInput `json:"options"`
 }
 
 type OptionInput struct {
@@ -58,8 +59,9 @@ type Created struct {
 }
 
 type VoteInput struct {
-	OptionID string  `json:"option_id"`
-	Name     *string `json:"name"`
+	OptionID  string   `json:"option_id"`
+	OptionIDs []string `json:"option_ids"`
+	Name      *string  `json:"name"`
 }
 
 func RandomID(bytes int) string {
@@ -73,7 +75,7 @@ func invalid(message string) error { return fmt.Errorf("%w: %s", domain.ErrInval
 
 func (s *Service) Create(ctx context.Context, in CreateInput) (Created, error) {
 	p := domain.Poll{ID: RandomID(16), Question: strings.TrimSpace(in.Question), Type: in.Type,
-		Anonymous: true, AllowMultiple: in.AllowMultiple, ExpiresAt: in.ExpiresAt}
+		Anonymous: true, AllowMultiple: in.AllowMultiple, AllowMultipleChoices: in.AllowMultipleChoices, ExpiresAt: in.ExpiresAt}
 	p.Timezone = in.Timezone
 	if p.Timezone == "" {
 		p.Timezone = "America/Sao_Paulo"
@@ -183,14 +185,34 @@ func (s *Service) Vote(ctx context.Context, id, browser string, in VoteInput) (d
 		if p.Status(tx.Now()) != "open" {
 			return domain.ErrClosed
 		}
-		found := false
+		options := in.OptionIDs
+		if in.OptionID != "" {
+			if in.OptionIDs != nil {
+				return invalid("informe option_id ou option_ids, não ambos")
+			}
+			options = []string{in.OptionID}
+		}
+		if len(options) == 0 || len(options) > len(p.Options) {
+			return invalid("selecione de 1 ao total de opções da enquete")
+		}
+		if !p.AllowMultipleChoices && len(options) != 1 {
+			return invalid("esta enquete permite apenas uma opção por voto")
+		}
+		selected := make(map[string]bool, len(options))
+		for _, id := range options {
+			if selected[id] {
+				return invalid("opções de voto duplicadas")
+			}
+			selected[id] = true
+		}
+		// Persist selections in poll order, independent of request order.
+		ordered := make([]string, 0, len(options))
 		for _, o := range p.Options {
-			if o.ID == in.OptionID {
-				found = true
-				break
+			if selected[o.ID] {
+				ordered = append(ordered, o.ID)
 			}
 		}
-		if !found {
+		if len(ordered) != len(options) {
 			return invalid("option_id não pertence a esta enquete")
 		}
 		var name *string
@@ -205,7 +227,7 @@ func (s *Service) Vote(ctx context.Context, id, browser string, in VoteInput) (d
 			name = &n
 		}
 		var err error
-		out, err = tx.SaveVote(ctx, browser, in.OptionID, name)
+		out, err = tx.SaveVote(ctx, browser, ordered, name)
 		return err
 	})
 	return out, err
