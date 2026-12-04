@@ -22,7 +22,7 @@ const poll = ref<Poll>(),
   loading = ref(true),
   error = ref(""),
   refreshError = ref("");
-const selected = ref(""),
+const selected = ref<string[]>([]),
   name = ref(""),
   tab = ref("vote"),
   busy = ref(false),
@@ -52,7 +52,11 @@ async function load(initial = false) {
     error.value = "";
     refreshError.value = "";
     if (initial && current.previous_vote) {
-      selected.value = current.previous_vote.option_id;
+      selected.value =
+        current.previous_vote.option_ids ??
+        (current.previous_vote.option_id
+          ? [current.previous_vote.option_id]
+          : []);
       name.value = current.previous_vote.name || "";
     }
     if (current.status !== "open") tab.value = "results";
@@ -72,8 +76,10 @@ async function vote() {
   validation.value = "";
   retryHint.value = "";
   refreshError.value = "";
-  if (!selected.value) {
-    validation.value = "Escolha uma opção para votar.";
+  if (!selected.value.length) {
+    validation.value = poll.value.allow_multiple_choices
+      ? "Escolha pelo menos uma opção para votar."
+      : "Escolha uma opção para votar.";
     document.querySelector<HTMLInputElement>('input[name="option"]')?.focus();
     return;
   }
@@ -86,7 +92,7 @@ async function vote() {
   try {
     await api.vote(
       id,
-      selected.value,
+      poll.value.allow_multiple_choices ? selected.value : selected.value[0]!,
       poll.value.anonymous ? undefined : name.value.trim(),
     );
     success.value = true;
@@ -103,6 +109,15 @@ async function vote() {
     busy.value = false;
   }
 }
+function selectOption(id: string, event: Event) {
+  const checked = (event.target as HTMLInputElement).checked;
+  selected.value = poll.value?.allow_multiple_choices
+    ? checked
+      ? [...selected.value.filter((value) => value !== id), id]
+      : selected.value.filter((value) => value !== id)
+    : [id];
+  changeSelection();
+}
 function changeSelection() {
   success.value = false;
   validation.value = "";
@@ -110,7 +125,7 @@ function changeSelection() {
 }
 function anotherResponse() {
   success.value = false;
-  selected.value = "";
+  selected.value = [];
   tab.value = "vote";
 }
 onMounted(async () => {
@@ -171,21 +186,33 @@ onBeforeUnmount(() => {
           @submit.prevent="vote"
         >
           <fieldset :disabled="busy">
-            <legend class="sr-only">{{ tr("Escolha uma opção") }}</legend>
+            <legend class="sr-only">
+              {{
+                poll.allow_multiple_choices
+                  ? tr("Escolha uma ou mais opções")
+                  : tr("Escolha uma opção")
+              }}
+            </legend>
+            <p v-if="poll.allow_multiple_choices" class="field-hint">
+              {{ tr("Você pode escolher mais de uma opção.") }}
+            </p>
             <div class="vote-options">
               <label
                 v-for="option in poll.options"
                 :key="option.id"
                 class="vote-choice"
-                :class="{ selected: selected === option.id }"
+                :class="{
+                  selected: selected.includes(option.id),
+                  multiple: poll.allow_multiple_choices,
+                }"
                 ><input
-                  v-model="selected"
-                  type="radio"
+                  :checked="selected.includes(option.id)"
+                  :type="poll.allow_multiple_choices ? 'checkbox' : 'radio'"
                   name="option"
                   :value="option.id"
-                  @change="changeSelection" /><span class="choice-label">{{
-                  optionLabel(option, poll.timezone)
-                }}</span
+                  @change="selectOption(option.id, $event)" /><span
+                  class="choice-label"
+                  >{{ optionLabel(option, poll.timezone) }}</span
                 ><span class="choice-check" aria-hidden="true"
                   ><Check :size="15" /></span
               ></label>

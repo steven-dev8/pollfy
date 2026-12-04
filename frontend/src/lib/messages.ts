@@ -41,6 +41,9 @@ export const messages: Record<string, string> = {
   "Configurações da enquete": "Poll settings",
   "Votação anônima": "Anonymous voting",
   "Ninguém precisa informar o nome.": "No name required.",
+  "Permitir múltiplas respostas": "Allow multiple choices",
+  "Permite selecionar mais de uma opção no mesmo voto.":
+    "Allow selecting more than one option per vote.",
   "Permitir respostas repetidas": "Allow repeated responses",
   "Cada envio conta como um novo voto.":
     "Each submission counts as a new vote.",
@@ -63,6 +66,11 @@ export const messages: Record<string, string> = {
   "Votação aberta": "Voting open",
   "Prazo encerrado": "Deadline reached",
   "Votação encerrada": "Voting closed",
+  "Escolha pelo menos uma opção para votar.":
+    "Choose at least one option to vote.",
+  "Escolha uma ou mais opções": "Choose one or more options",
+  "Você pode escolher mais de uma opção.":
+    "You can choose more than one option.",
   "Escolha uma opção para votar.": "Choose an option to vote.",
   "Informe seu nome para registrar o voto.": "Enter your name to vote.",
   "Antes de reenviar, consulte os resultados: a resposta pode ter sido registrada.":

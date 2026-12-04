@@ -792,6 +792,9 @@ label,
   display: grid;
   place-items: center;
 }
+.vote-choice.multiple .choice-check {
+  border-radius: 4px;
+}
 .choice-check svg {
   opacity: 0;
   transform: scale(0.25);

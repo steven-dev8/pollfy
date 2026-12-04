@@ -6,7 +6,8 @@ export interface Option {
 }
 export interface Vote {
   id: number;
-  option_id: string;
+  option_id?: string;
+  option_ids?: string[];
   name?: string;
 }
 export interface Poll {
@@ -16,6 +17,7 @@ export interface Poll {
   timezone?: string;
   anonymous: boolean;
   allow_multiple: boolean;
+  allow_multiple_choices?: boolean;
   expires_at: string | null;
   closed_at: string | null;
   created_at: string;
@@ -37,6 +39,7 @@ export interface CreateInput {
   type: Poll["type"];
   anonymous: boolean;
   allow_multiple: boolean;
+  allow_multiple_choices?: boolean;
   expires_at: string | null;
   options: { text?: string; starts_at?: string; ends_at?: string }[];
 }
@@ -94,9 +97,11 @@ export const api = {
   create: (body: CreateInput) =>
     request<{ id: string; admin_token: string }>("", "POST", body),
   poll: (id: string) => request<Poll>(path(id)),
-  vote: (id: string, option_id: string, name?: string) =>
+  vote: (id: string, selection: string | string[], name?: string) =>
     request<Vote>(`${path(id)}/votes`, "POST", {
-      option_id,
+      ...(Array.isArray(selection)
+        ? { option_ids: selection }
+        : { option_id: selection }),
       ...(name !== undefined ? { name } : {}),
     }),
   results: (id: string, token?: string) =>

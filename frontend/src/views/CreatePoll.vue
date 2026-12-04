@@ -41,6 +41,7 @@ const options = reactive([
 ]);
 const anonymous = ref(true),
   multiple = ref(false),
+  multipleChoices = ref(false),
   withDeadline = ref(false),
   deadline = ref("");
 const busy = ref(false),
@@ -97,6 +98,7 @@ async function submit() {
     type: type.value as CreateInput["type"],
     anonymous: anonymous.value,
     allow_multiple: multiple.value,
+    allow_multiple_choices: multipleChoices.value,
     expires_at: null,
     timezone: timezone.value,
     options: [],
@@ -380,6 +382,12 @@ async function submit() {
                   aria-hidden="true"
                 ></span
               ></label>
+              <label class="switch-row">
+                <span><strong>{{ tr("Permitir múltiplas respostas") }}</strong>
+                  <small>{{ tr("Permite selecionar mais de uma opção no mesmo voto.") }}</small></span>
+                <input v-model="multipleChoices" type="checkbox" role="switch" />
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
               <label class="switch-row"
                 ><span
                   ><strong>{{ tr("Permitir respostas repetidas") }}</strong
